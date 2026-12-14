@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>潮汐沙堡 · 沙预算 × 潮汐压力</title>
+<style>
+:root{
+  --bg:#0d1820; --panel:rgba(14,27,36,.95); --line:rgba(255,255,255,.13);
+  --fg:#eef4f6; --sub:#9db2bd; --acc:#f2c66b; --sea:#56bfe0; --ok:#7fd6a0; --warn:#f08a5d; --bad:#ef6461;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+  font:13px/1.55 "Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif;overflow:hidden}
+#cv{position:fixed;left:0;top:0;width:100%;height:100%;display:block;cursor:crosshair}
+.panel{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;user-select:none}
+h3{margin:0 0 6px;font-size:13px;font-weight:500;color:var(--acc);letter-spacing:.5px}
+.row{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums}
+.row span:last-child{color:var(--fg)}
+.sub{color:var(--sub);font-size:12px}
+#loop{left:50%;transform:translateX(-50%);top:10px;display:flex;align-items:center;gap:8px;padding:8px 12px}
+#loop .st{padding:3px 9px;border-radius:999px;border:1px solid var(--line);color:var(--sub);font-size:12px;white-space:nowrap}
+#loop .st.on{background:var(--acc);color:#231a05;border-color:var(--acc);font-weight:500}
+#loop .ar{color:var(--sub);font-size:12px}
+#tide{left:10px;top:62px;width:212px}
+#gauge{position:relative;height:132px;margin:8px 0 4px;border-radius:6px;overflow:hidden;
+  background:linear-gradient(#1a2b36,#12202a);border:1px solid var(--line)}
+#gauge .mk{position:absolute;left:0;right:0;height:0;border-top:1px dashed rgba(255,255,255,.28)}
+#gauge .mk b{position:absolute;left:6px;top:-16px;font-size:11px;font-weight:400;color:var(--sub)}
+#gauge .fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(rgba(86,191,224,.85),rgba(30,110,168,.9))}
+#gauge .hi{position:absolute;left:0;right:0;height:0;border-top:2px solid var(--acc)}
+#gauge .hi b{position:absolute;right:6px;top:-16px;font-size:11px;font-weight:500;color:var(--acc)}
+#ledger{right:10px;top:62px;width:238px}
+.ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+#bar{left:50%;transform:translateX(-50%);bottom:10px;width:min(940px,calc(100vw - 20px))}
+#hint{color:var(--acc);font-size:13px;margin-bottom:8px;min-height:20px}
+#tools{display:flex;flex-wrap:wrap;gap:6px}
+.tool{flex:1 1 92px;min-width:92px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);
+  background:rgba(255,255,255,.04);color:var(--fg);cursor:pointer;text-align:left;font:inherit}
+.tool small{display:block;color:var(--sub);font-size:11px;line-height:1.35}
+.tool:hover{background:rgba(255,255,255,.09)}
+.tool.on{border-color:var(--acc);background:rgba(242,198,107,.14)}
+.tool .k{float:right;color:var(--sub);font-size:11px}
+#ctl{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+#ctl button{flex:1 1 auto;padding:5px 10px;border-radius:7px;border:1px solid var(--line);
+  background:rgba(255,255,255,.05);color:var(--fg);cursor:pointer;font:inherit}
+#ctl button:hover{background:rgba(255,255,255,.11)}
+#read{position:fixed;pointer-events:none;min-width:168px;padding:7px 9px;font-size:12px;display:none;z-index:5}
+#ov,#settle{left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 24px));z-index:9}
+#ov h2,#settle h2{margin:0 0 8px;font-size:17px;font-weight:500}
+#ov ol{margin:6px 0 10px;padding-left:20px}
+#ov li{margin:3px 0}
+.big{font-size:26px;font-weight:500;color:var(--acc);font-variant-numeric:tabular-nums}
+.btn{display:inline-block;margin-top:10px;padding:7px 16px;border-radius:8px;border:1px solid var(--acc);
+  background:var(--acc);color:#231a05;cursor:pointer;font:inherit;font-weight:500}
+.hide{display:none}
+#err{position:fixed;left:10px;bottom:10px;z-index:20;max-width:60vw;white-space:pre-wrap;font-size:11px}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="loop" class="panel">
+  <span class="st" data-k="build">① 退潮建造</span><span class="ar">→</span>
+  <span class="st" data-k="flood">② 涨潮冲击</span><span class="ar">→</span>
+  <span class="st" data-k="settle">③ 结算留存</span><span class="ar">→</span>
+  <span class="st" data-k="next">④ 下一潮更高</span>
+</div>
+
+<div id="tide" class="panel">
+  <h3>潮汐压力</h3>
+  <div class="row"><span>当前潮次</span><span id="t-name">第一潮</span></div>
+  <div class="row"><span>阶段</span><span id="t-phase">退潮建造</span></div>
+  <div class="row"><span>本阶段剩余</span><span id="t-left">—</span></div>
+  <div class="row"><span>浪能</span><span id="t-energy">—</span></div>
+  <div id="gauge"><div class="fill" id="g-fill"></div><div class="hi" id="g-hi"><b id="g-hi-t"></b></div>
+    <div class="mk" id="g-zero"><b>海平面 0</b></div></div>
+  <div class="sub" id="t-next">下一潮高潮线：—</div>
+</div>
+
+<div id="ledger" class="panel">
+  <h3>沙账本（预算）</h3>
+  <div class="row"><span>桶内沙量</span><span id="l-bucket">0 / 300</span></div>
+  <div class="row"><span>桶内湿度</span><span id="l-wet">—</span></div>
+  <div class="row"><span>海滩沙量</span><span id="l-sand">—</span></div>
+  <div class="row"><span>已入海沙量</span><span id="l-sea">—</span></div>
+  <div class="row"><span>沙量守恒偏差</span><span id="l-serr">—</span></div>
+  <h3 style="margin-top:9px">水账本</h3>
+  <div class="row"><span>场内水量</span><span id="l-water">—</span></div>
+  <div class="row"><span>舀出 / 蒸发</span><span id="l-wout">—</span></div>
+  <div class="row"><span>水量守恒偏差</span><span id="l-werr">—</span></div>
+  <h3 style="margin-top:9px">留存分</h3>
+  <div class="row"><span>本潮预估</span><span id="l-est">—</span></div>
+  <div class="row"><span>累计得分</span><span id="l-score">0</span></div>
+</div>
+
+<div id="read" class="panel"></div>
+
+<div id="bar" class="panel">
+  <div id="hint">—</div>
+  <div id="tools"></div>
+  <div id="ctl">
+    <button id="b-pause">暂停 (P)</button>
+    <button id="b-fast">速度 ×1 (F)</button>
+    <button id="b-flood">提前涨潮</button>
+    <button id="b-brush">笔刷 2.2 ([ ])</button>
+    <button id="b-grid">网格 关 (G)</button>
+    <button id="b-q">画质 自动 (Q)</button>
+    <button id="b-reset">重开一局</button>
+  </div>
+  <div class="sub" style="margin-top:6px">左键施工 · 右键或空格+拖动平移 · 滚轮缩放 · WASD 平移 · 数字键选工具 · Q 切换画质</div>
+</div>
+
+<div id="ov" class="panel">
+  <h2>潮汐沙堡</h2>
+  <div class="sub">核心循环：<b style="color:var(--acc)">沙预算 → 涨潮冲击 → 结算留存 → 下一潮更高</b></div>
+  <ol>
+    <li><b>沙量守恒</b>：挖沙进桶，倒沙出桶。你不是在造沙，是在搬动海岸线 —— 挖护城河的弃土正好用来筑城堡。</li>
+    <li><b>干沙立不住</b>：干沙休止角约 33°，湿沙可以接近垂直，太湿会变成稀浆。倒完要<b>拍实</b>，夯实度决定它能不能扛过潮水。</li>
+    <li><b>潮汐压力</b>：每潮退潮给你一段建造时间，随后潮水涨到本潮高潮线，掏蚀、饱和、冲刷你的结构。</li>
+    <li><b>只有高于高潮线、且夯实的沙才计分</b>。六潮之后看总分。</li>
+  </ol>
+  <div class="sub">提示：先在潮间带挖一条护城河（沟会自己蓄水并消耗波浪），再把沙倒在高潮线以上并拍实。</div>
+  <button class="btn" id="b-start">开始</button>
+</div>
+
+<div id="settle" class="panel hide">
+  <h2 id="s-title">本潮结算</h2>
+  <div class="row"><span>本潮留存分</span><span class="big" id="s-ret">0</span></div>
+  <div class="row"><span>累计得分</span><span id="s-total">0</span></div>
+  <div class="row"><span>本潮高潮线</span><span id="s-line">—</span></div>
+  <div class="row"><span>下一潮高潮线</span><span id="s-next">—</span></div>
+  <div class="sub" id="s-tip" style="margin-top:8px"></div>
+  <button class="btn" id="b-next">下一潮</button>
+</div>
+
+<div id="err" class="panel hide"></div>
+
+<script id="sim-core">
+/* ============================================================
+   纯逻辑内核：不依赖 DOM / Canvas，可直接在 Node 里跑测试
+   守恒律：  Σh + 桶内沙量 = 初始沙量 + 初始桶量
+            Σw + 舀出 + 蒸发 = 初始水量 + 外海净注入
+   ============================================================ */
+var Sim = (function () {
+  'use strict';
+  var W = 120, H = 72, N = W * H;
+  var SEA_ROWS = 8;                 // 底部 8 行是外海边界（水量与海平面双向对账）
+  var INNER_H = H - SEA_ROWS;       // 可作业的内部行数
+  var TAN_DRY = 0.65, TAN_WET = 2.2, TAN_SOUP = 0.22;
+  var TICK = 1 / 30;
+  var BUCKET_CAP = 300, BUCKET_INIT = 40;
+
+  var TIDES = [
+    { name: '第一潮', low: -0.25, high: 0.30, energy: 0.45, build: 75, flood: 24 },
+    { name: '第二潮', low: -0.30, high: 0.60, energy: 0.60, build: 70, flood: 26 },
+    { name: '第三潮', low: -0.35, high: 0.90, energy: 0.75, build: 65, flood: 28 },
+    { name: '第四潮', low: -0.40, high: 1.20, energy: 0.90, build: 60, flood: 30 },
+    { name: '第五潮', low: -0.45, high: 1.50, energy: 1.05, build: 55, flood: 32 },
+    { name: '第六潮', low: -0.50, high: 1.85, energy: 1.25, build: 50, flood: 34 }
+  ];
+
+  /* ---------- 噪声与地形 ---------- */
+  function hash(x, y, seed) {
+    var n = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+    n = (n ^ (n >>> 13)) * 1274126177 | 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  }
+  function vnoise(x, y, seed) {
+    var xi = Math.floor(x), yi = Math.floor(y);
+    var fx = x - xi, fy = y - yi;
+    var u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    var a = hash(xi, yi, seed), b = hash(xi + 1, yi, seed);
+    var c = hash(xi, yi + 1, seed), d = hash(xi + 1, yi + 1, seed);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  function profile(yf) {
+    if (yf < 0.12) return 3.2;
+    if (yf < 0.62) return 3.2 - (yf - 0.12) / 0.50 * 2.4;
+    if (yf < 0.82) return 0.8 - (yf - 0.62) / 0.20 * 0.8;
+    return -(yf - 0.82) / 0.18 * 2.2;
+  }
+
+  /* ---------- 建局 ---------- */
+  function create(seed) {
+    seed = seed || 20261209;
+    var s = { W: W, H: H, seed: seed };
+    s.h = new Float64Array(N);      // 沙面高度（守恒关键量，用双精度）
+    s.w = new Float64Array(N);      // 水深（守恒关键量）
+    s.m = new Float32Array(N);      // 湿度 0..1
+    s.p = new Float32Array(N);      // 夯实度 0..1
+    s.base = new Float32Array(N);   // 硬底：不可挖穿
+    s.dw = new Float64Array(N);
+    s.dh = new Float64Array(N);
+    s.order = new Int32Array(INNER_H * W);
+    for (var i = 0; i < s.order.length; i++) s.order[i] = i;
+
+    for (var y = 0; y < H; y++) {
+      var yf = y / (H - 1);
+      var amp = yf < 0.12 ? 0.38 : (yf < 0.82 ? 0.16 : 0.12);
+      for (var x = 0; x < W; x++) {
+        var k = y * W + x;
+        var h = profile(yf) + (vnoise(x / 9, y / 9, seed) * 2 - 1) * amp;
+        s.h[k] = h;
+        s.base[k] = h - 1.7;
+        s.m[k] = yf > 0.62 ? 0.55 : 0.12;
+        s.p[k] = 0;
+        s.w[k] = 0;
+      }
+    }
+    s.h0 = new Float64Array(N);     // 原始地形：计分只认"你抬高的那部分沙"
+    s.h0.set(s.h);
+    s.sea = 0;
+    for (var j = 0; j < N; j++) if (s.h[j] < s.sea) s.w[j] = s.sea - s.h[j];
+
+    s.bucket = { sand: BUCKET_INIT, wet: 0.25, cap: BUCKET_CAP, init: BUCKET_INIT };
+    s.waterOut = 0; s.evap = 0; s.oceanNet = 0;
+    s.sand0 = 0; s.water0 = 0; s.seaSand0 = 0;
+    for (var q = 0; q < N; q++) {
+      s.sand0 += s.h[q]; s.water0 += s.w[q];
+      if (q >= INNER_H * W) s.seaSand0 += s.h[q];
+    }
+    s.tide = 0; s.phase = 'build'; s.pt = 0; s.time = 0; s.seaFrom = s.sea;
+    s.score = 0; s.lastRetained = 0; s.history = [];
+    s.decors = [];
+    s.rng = seed >>> 0;
+    s.stepCount = 0;
+    return s;
+  }
+  function rnd(s) { s.rng = (s.rng * 1664525 + 1013904223) >>> 0; return s.rng / 4294967296; }
+
+  function curTide(s) { return TIDES[Math.min(s.tide, TIDES.length - 1)]; }
+  function nextTideCfg(s) { return s.tide + 1 < TIDES.length ? TIDES[s.tide + 1] : null; }
+
+  /* ---------- 休止角：干沙立不住 ---------- */
+  function repose(m, p) {
+    var t;
+    if (m < 0.55) t = TAN_DRY + (TAN_WET - TAN_DRY) * (m / 0.55);
+    else if (m < 0.85) t = TAN_WET;
+    else t = TAN_WET + (TAN_SOUP - TAN_WET) * Math.min(1, (m - 0.85) / 0.15);
+    return t * (1 + 0.6 * p);
+  }
+
+  /* ---------- 阶段机：退潮建造 → 涨潮冲击 → 结算 ---------- */
+  function advance(s, dt) {
+    s.pt += dt; s.time += dt;
+    var t = curTide(s);
+    if (s.phase === 'build') {
+      if (s.pt >= t.build) { s.phase = 'flood'; s.pt = 0; s.seaFrom = s.sea; }
+    } else if (s.phase === 'flood') {
+      if (s.pt >= t.flood) { s.phase = 'settle'; s.pt = 0; s.seaFrom = s.sea; settle(s); }
+    } else if (s.phase === 'settle') {
+      if (s.pt >= 8) nextTide(s);
+    }
+  }
+  function updateSea(s) {
+    var t = curTide(s);
+    if (s.phase === 'build') {
+      s.sea = s.seaFrom + (t.low - s.seaFrom) * Math.min(1, s.pt / 5);
+    } else if (s.phase === 'flood') {
+      var u = s.pt / t.flood, hi = t.high;
+      if (u < 0.45) s.sea = t.low + (hi - t.low) * (u / 0.45);
+      else if (u < 0.80) s.sea = hi + t.energy * 0.16 * Math.sin(s.pt * 2.2);
+      else s.sea = hi + (t.low - hi) * ((u - 0.80) / 0.20);
+    } else {
+      s.sea = s.seaFrom;
+    }
+  }
+  function settle(s) {
+    var t = curTide(s);
+    s.lastRetained = retained(s, t.high);
+    s.score += s.lastRetained;
+    s.history.push({ tide: s.tide + 1, retained: s.lastRetained, line: t.high });
+  }
+  function nextTide(s) {
+    if (s.tide >= TIDES.length - 1) { s.phase = 'done'; s.pt = 0; return; }
+    s.tide++; s.phase = 'build'; s.pt = 0; s.seaFrom = s.sea;
+  }
+  function forceFlood(s) {    if (s.phase === 'build') { s.phase = 'flood'; s.pt = 0; s.seaFrom = s.sea; }
+  }
+
+  /* ---------- 外海边界：唯一的海水来源/去向，杜绝"凭空出水" ---------- */
+  function seaBoundary(s) {
+    var sea = s.sea;
+    for (var i = INNER_H * W; i < N; i++) {
+      var target = sea - s.h[i];
+      if (target < 0) target = 0;
+      s.oceanNet += target - s.w[i];   // 有符号净注入，进水账本
+      s.w[i] = target;
+    }
+  }
+
+  /* ---------- 水流 + 侵蚀（内部水只流动、不生成） ---------- */
+  function flow(s) {
+    var dw = s.dw, dh = s.dh, h = s.h, w = s.w, base = s.base, m = s.m, p = s.p;
+    var RATE = 0.45, ERODE = 0.05;
+    for (var it = 0; it < 2; it++) {
+      dw.fill(0); dh.fill(0);
+      for (var y = 0; y <= INNER_H; y++) {   // 多算一行外海边界，否则海水无法流进内陆
+        for (var x = 0; x < W; x++) {
+          var i = y * W + x, wi = w[i];
+          if (wi <= 1e-4) continue;
+          var hi = h[i] + wi, d0 = 0, d1 = 0, d2 = 0, d3 = 0;
+          var j0 = i - 1, j1 = i + 1, j2 = i - W, j3 = i + W;
+          if (x > 0) { d0 = hi - (h[j0] + w[j0]); if (d0 < 0) d0 = 0; }
+          if (x < W - 1) { d1 = hi - (h[j1] + w[j1]); if (d1 < 0) d1 = 0; }
+          if (y > 0) { d2 = hi - (h[j2] + w[j2]); if (d2 < 0) d2 = 0; }
+          d3 = hi - (h[j3] + w[j3]); if (d3 < 0) d3 = 0;
+          var sum = d0 + d1 + d2 + d3;
+          if (sum <= 1e-6) continue;
+          var out = Math.min(wi, sum * 0.25 * RATE);
+          var er = ERODE * out * (1 - 0.85 * p[i]) * (0.35 + 0.65 * m[i]);
+          var avail = h[i] - base[i];
+          if (er > avail) er = avail;
+          if (er < 0) er = 0;
+          if (d0 > 0) { dw[j0] += out * d0 / sum; dh[j0] += er * d0 / sum; }
+          if (d1 > 0) { dw[j1] += out * d1 / sum; dh[j1] += er * d1 / sum; }
+          if (d2 > 0) { dw[j2] += out * d2 / sum; dh[j2] += er * d2 / sum; }
+          if (d3 > 0) { dw[j3] += out * d3 / sum; dh[j3] += er * d3 / sum; }
+          dw[i] -= out; dh[i] -= er;
+        }
+      }
+      for (var a = 0; a < N; a++) { if (dw[a] !== 0) { w[a] += dw[a]; if (w[a] < 0) w[a] = 0; } }
+      for (var b = 0; b < N; b++) { if (dh[b] !== 0) h[b] += dh[b]; }
+    }
+  }
+
+  /* ---------- 湿度：泡水变湿、暴露变干、水面缓慢蒸发 ---------- */
+  function moisture(s) {
+    var SOAK = 0.06, DRY = 0.00035, EVAP = 0.0001;   // 约每秒掉 1% 湿度；蒸发放慢，护城河里的水能存住
+    for (var i = 0; i < N; i++) {
+      var w = s.w[i], m = s.m[i];
+      if (w > 0.004) { m += SOAK * (1 - m); if (m > 1) m = 1; }
+      else { m -= DRY; if (m < 0.06) m = 0.06; }
+      s.m[i] = m;
+      if (w > 0) { var e = EVAP; if (e > w) e = w; s.w[i] = w - e; s.evap += e; }
+    }
+  }
+
+  /* ---------- 坍塌：随机顺序遍历，避免方向偏置 ---------- */
+  function collapse(s) {
+    var dh = s.dh, h = s.h, base = s.base, m = s.m, p = s.p, ord = s.order;
+    for (var k = ord.length - 1; k > 0; k--) {
+      var r = (rnd(s) * (k + 1)) | 0, t = ord[k]; ord[k] = ord[r]; ord[r] = t;
+    }
+    dh.fill(0);
+    for (var q = 0; q < ord.length; q++) {
+      var i = ord[q], hi = h[i], lim = repose(m[i], p[i]), x = i % W;
+      for (var n = 0; n < 4; n++) {
+        if (n === 0 && x === 0) continue;
+        if (n === 1 && x === W - 1) continue;
+        var j = n === 0 ? i - 1 : n === 1 ? i + 1 : n === 2 ? i - W : i + W;
+        var d = hi - h[j];
+        if (d > lim) {
+          var mv = (d - lim) * 0.25;
+          var av = hi - base[i];
+          if (mv > av) mv = av;
+          if (mv > 0) {
+            dh[i] -= mv; dh[j] += mv; hi -= mv;
+            p[i] *= 0.97; p[j] *= 0.985;
+            m[j] += (m[i] - m[j]) * 0.15;
+          }
+        }
+      }
+    }
+    for (var a = 0; a < N; a++) if (dh[a] !== 0) h[a] += dh[a];
+  }
+
+  function step(s) {
+    advance(s, TICK);
+    updateSea(s);
+    seaBoundary(s);
+    flow(s);
+    moisture(s);
+    collapse(s);
+    s.stepCount++;
+  }
+
+  /* ---------- 工具 ---------- */
+  function falloff(dx, dy, r) {
+    var d = Math.sqrt(dx * dx + dy * dy);
+    if (d > r) return 0;
+    var k = d / r;
+    return 1 - k * k;
+  }
+  function brushCells(s, cx, cy, r, square) {
+    var cells = [], x0 = Math.max(0, cx - Math.ceil(r)), x1 = Math.min(W - 1, cx + Math.ceil(r));
+    var y0 = Math.max(0, cy - Math.ceil(r)), y1 = Math.min(INNER_H - 1, cy + Math.ceil(r));
+    var ws = 0;
+    for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+      var f = square ? (Math.max(Math.abs(x - cx), Math.abs(y - cy)) <= r ? 1 : 0)
+                     : falloff(x - cx, y - cy, r);
+      if (f > 0) { cells.push([y * W + x, f]); ws += f; }
+    }
+    return { cells: cells, ws: ws };
+  }
+  function applyTool(s, tool, cx, cy, r, amount) {
+    var info = { moved: 0, blocked: '' };
+    cx = Math.round(cx); cy = Math.round(cy);
+    if (cy < 0 || cy >= INNER_H || cx < 0 || cx >= W) return info;
+    var b = s.bucket, B, k, d, i, c;
+
+    if (tool === 'shovel') {
+      B = brushCells(s, cx, cy, r, false);
+      var room = b.cap - b.sand, want = 0;
+      for (var a = 0; a < B.cells.length; a++) {
+        i = B.cells[a][0];
+        var av = s.h[i] - s.base[i];
+        if (av <= 0) { B.cells[a][1] = 0; continue; }
+        d = amount * B.cells[a][1]; if (d > av) d = av;
+        B.cells[a][1] = d; want += d;
+      }
+      if (want <= 0) { info.blocked = '这里已经挖到硬底'; return info; }
+      if (room <= 0) { info.blocked = '桶已满，先倒出去'; return info; }
+      k = want > room ? room / want : 1;
+      var wsum = b.sand * b.wet, added = 0;
+      for (var q = 0; q < B.cells.length; q++) {
+        i = B.cells[q][0]; d = B.cells[q][1] * k;
+        if (d <= 0) continue;
+        s.h[i] -= d; wsum += d * s.m[i]; added += d; s.p[i] *= 0.90;
+      }
+      b.sand += added; b.wet = b.sand > 0 ? wsum / b.sand : 0;
+      info.moved = added;
+    } else if (tool === 'pour') {
+      if (b.sand <= 0) { info.blocked = '桶是空的，先挖沙'; return info; }
+      B = brushCells(s, cx, cy, r, false);
+      if (B.ws <= 0) return info;
+      var give = Math.min(amount, b.sand);
+      for (var e = 0; e < B.cells.length; e++) {
+        i = B.cells[e][0]; d = give * B.cells[e][1] / B.ws;
+        s.h[i] += d;
+        s.m[i] += (b.wet - s.m[i]) * Math.min(1, d * 1.5);
+        s.p[i] *= 0.85;
+      }
+      b.sand -= give; if (b.sand < 1e-9) b.sand = 0;
+      info.moved = give;
+    } else if (tool === 'pat') {
+      B = brushCells(s, cx, cy, r, false);
+      for (var f = 0; f < B.cells.length; f++) {
+        i = B.cells[f][0];
+        s.p[i] = Math.min(1, s.p[i] + 0.35 * B.cells[f][1]);
+      }
+      info.moved = B.cells.length;
+    } else if (tool === 'water') {
+      B = brushCells(s, cx, cy, r, false);
+      for (var g = 0; g < B.cells.length; g++) {
+        i = B.cells[g][0];
+        s.m[i] = Math.min(1, s.m[i] + 0.45 * B.cells[g][1]);
+      }
+      info.moved = B.cells.length;
+    } else if (tool === 'scoop') {
+      B = brushCells(s, cx, cy, r, false);
+      var removed = 0;
+      for (var u = 0; u < B.cells.length; u++) {
+        i = B.cells[u][0];
+        if (s.w[i] > 0) {
+          d = Math.min(s.w[i], amount * 0.8 * B.cells[u][1]);
+          if (d > 0) { s.w[i] -= d; removed += d; }
+        }
+      }
+      s.waterOut += removed; info.moved = removed;
+      if (removed <= 0) info.blocked = '这里没有水';
+    } else if (tool === 'tower' || tool === 'keep') {
+      var need = tool === 'tower' ? 18 : 30;
+      if (b.sand < need) { info.blocked = '桶里沙不够（需要 ' + need + '）'; return info; }
+      var rr = tool === 'tower' ? 1.5 : 2.6;
+      B = brushCells(s, cx, cy, rr, tool === 'keep');
+      if (B.ws <= 0) return info;
+      for (var v = 0; v < B.cells.length; v++) {
+        i = B.cells[v][0]; d = need * B.cells[v][1] / B.ws;
+        s.h[i] += d;
+        s.m[i] += (b.wet - s.m[i]) * 0.6;
+        s.p[i] = Math.max(s.p[i], 0.55);
+      }
+      b.sand -= need; if (b.sand < 1e-9) b.sand = 0;
+      info.moved = need;
+    } else if (tool === 'decor') {
+      if (s.decors.length >= 240) { info.blocked = '装饰太多啦'; return info; }
+      s.decors.push({ x: cx, y: cy, kind: s.decors.length % 3 });
+      info.moved = 1;
+    } else if (tool === 'pick') {
+      var best = -1, bd = r * r + 0.01;
+      for (var n = 0; n < s.decors.length; n++) {
+        var dx = s.decors[n].x - cx, dy = s.decors[n].y - cy, dd = dx * dx + dy * dy;
+        if (dd <= bd) { bd = dd; best = n; }
+      }
+      if (best >= 0) { s.decors.splice(best, 1); info.moved = 1; }
+      else info.blocked = '附近没有可拾回的装饰';
+    }
+    return info;
+  }
+
+  /* ---------- 计分：只有"你抬高的沙"、高于高潮线、且夯实，才算留存 ---------- */
+  function retained(s, line) {
+    var sum = 0, lim = INNER_H * W;
+    for (var i = 0; i < lim; i++) {
+      var d = s.h[i] - line, raise = s.h[i] - s.h0[i];
+      if (d > 0 && raise > 0) sum += raise * (0.2 + 0.8 * s.p[i]);
+    }
+    return sum;
+  }
+
+  /* ---------- 自检账本 ---------- */
+  function audit(s) {
+    var sand = 0, water = 0, bad = 0, seaSand = 0;
+    for (var i = 0; i < N; i++) {
+      var h = s.h[i], w = s.w[i];
+      if (!isFinite(h) || !isFinite(w) || !isFinite(s.m[i]) || !isFinite(s.p[i])) bad++;
+      sand += h; water += w;
+      if (i >= INNER_H * W) seaSand += h;
+    }
+    return {
+      sand: sand, bucket: s.bucket.sand, sandExpect: s.sand0 + s.bucket.init,
+      sandErr: sand + s.bucket.sand - (s.sand0 + s.bucket.init),
+      water: water, waterOut: s.waterOut, evap: s.evap, oceanNet: s.oceanNet,
+      waterErr: water + s.waterOut + s.evap - (s.water0 + s.oceanNet),
+      seaSand: seaSand - s.seaSand0, bad: bad
+    };
+  }
+
+  /* ---------- 光标读数：沙况判定 ---------- */
+  function probe(s, x, y) {
+    x = Math.round(x); y = Math.round(y);
+    if (x < 0 || x >= W || y < 0 || y >= H) return null;
+    var i = y * W + x, m = s.m[i], p = s.p[i], h = s.h[i];
+    var lowN = h, nb = [i - 1, i + 1, i - W, i + W];
+    for (var k = 0; k < 4; k++) {
+      if (k === 0 && x === 0) continue;
+      if (k === 1 && x === W - 1) continue;
+      if (k === 2 && y === 0) continue;
+      if (k === 3 && y === H - 1) continue;
+      var j = nb[k];
+      if (j >= 0 && j < N && s.h[j] < lowN) lowN = s.h[j];
+    }
+    var lim = repose(m, p), gap = h - lowN;
+    var verdict;
+    if (y >= INNER_H) verdict = '外海';
+    else if (s.w[i] > 0.02) verdict = m > 0.85 ? '泡在水中 — 会变稀浆' : '泡在水中 — 正在饱和';
+    else if (m > 0.85) verdict = '太湿 — 会流走';
+    else if (m < 0.2) verdict = '太干 — 立不住';
+    else if (gap > lim) verdict = '太陡 — 正在坍塌';
+    else if (p < 0.4) verdict = '潮湿可塑 — 该拍实了';
+    else verdict = '夯实良好 — 能扛潮';
+    return { x: x, y: y, h: h, m: m, p: p, w: s.w[i], gap: gap, lim: lim, dig: h - s.base[i], verdict: verdict };
+  }
+
+  return {
+    W: W, H: H, N: N, INNER_H: INNER_H, SEA_ROWS: SEA_ROWS, TICK: TICK, TIDES: TIDES,
+    BUCKET_CAP: BUCKET_CAP, BUCKET_INIT: BUCKET_INIT,
+    create: create, step: step, applyTool: applyTool, retained: retained,
+    audit: audit, probe: probe, repose: repose, curTide: curTide, nextTideCfg: nextTideCfg,
+    forceFlood: forceFlood, nextTide: nextTide, nextTideStep: nextTide
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = Sim;
+</script>
+
+<script id="app">
+(function () {
+  'use strict';
+  var S = Sim;
+  var s = S.create();
+  var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  /* ---------- 渲染缓冲：超采样 + 双三次插值（模拟网格保持 120×72 不变） ---------- */
+  var off = document.createElement('canvas');
+  var octx = off.getContext('2d');
+  var img = null;
+  var SS = 0, RW = 0, RH = 0;
+  var hB = null, mB = null, pB = null, wB = null;      // 插值后的场
+  var tH = null, tM = null, tP = null, tW = null;      // 横向中间结果
+  var colI = null, colW = null, rowI = null, rowW = null;
+  var gX1 = null, gY1 = null, gX2 = null, gY2 = null, gX3 = null, gY3 = null;
+  var QMODE = 'auto';            // auto | fine | fast
+  var showGrid = false;
+  var drawMs = 0, drawAvg = 0, frameNo = 0, lastKey = '', forceRedraw = true;
+  var SMOOTH = null;             // 256×256 可平铺平滑噪声
+
+  function h2(x, y) {
+    var n = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  (function buildNoise() {
+    var n = 256, lat = 32, seed = 20261209, i, x, y;
+    function r() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }
+    var g = new Float32Array(lat * lat);
+    for (i = 0; i < lat * lat; i++) g[i] = r();
+    SMOOTH = new Uint8Array(n * n);
+    for (y = 0; y < n; y++) {
+      for (x = 0; x < n; x++) {
+        var fx = x / n * lat, fy = y / n * lat;
+        var x0 = fx | 0, y0 = fy | 0, tx = fx - x0, ty = fy - y0;
+        var x1 = (x0 + 1) % lat, y1 = (y0 + 1) % lat;
+        var u = tx * tx * (3 - 2 * tx), v = ty * ty * (3 - 2 * ty);
+        var a = g[y0 * lat + x0], b = g[y0 * lat + x1], c = g[y1 * lat + x0], d = g[y1 * lat + x1];
+        SMOOTH[y * n + x] = ((a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 255) | 0;
+      }
+    }
+  })();
+
+  var grainPat = null;
+  (function buildGrain() {
+    var n = 256, c = document.createElement('canvas');
+    c.width = n; c.height = n;
+    var g = c.getContext('2d'), id = g.createImageData(n, n), d = id.data, i, x, y;
+    for (y = 0; y < n; y++) {
+      for (x = 0; x < n; x++) {
+        i = (y * n + x) * 4;
+        var v = 128 + (h2(x, y) - 0.5) * 150 + (SMOOTH[y * n + x] - 128) * 0.25;
+        d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+      }
+    }
+    g.putImageData(id, 0, 0);
+    try { grainPat = ctx.createPattern(c, 'repeat'); } catch (e) { grainPat = null; }
+  })();
+
+  function alloc(ss) {
+    SS = ss; RW = S.W * ss; RH = S.H * ss;
+    off.width = RW; off.height = RH;
+    img = octx.createImageData(RW, RH);
+    var n = RW * RH, t = RW * S.H;
+    hB = new Float32Array(n); mB = new Float32Array(n); pB = new Float32Array(n); wB = new Float32Array(n);
+    tH = new Float32Array(t); tM = new Float32Array(t); tP = new Float32Array(t); tW = new Float32Array(t);
+    colI = new Int32Array(RW * 4); colW = new Float32Array(RW * 4);
+    rowI = new Int32Array(RH * 4); rowW = new Float32Array(RH * 4);
+    gX1 = new Int32Array(RW); gY1 = new Int32Array(RH);
+    gX2 = new Int32Array(RW); gY2 = new Int32Array(RH);
+    gX3 = new Int32Array(RW); gY3 = new Int32Array(RH);
+    var i, k;
+    for (i = 0; i < RW; i++) {
+      var cx = (i + 0.5) / ss - 0.5, ci = Math.floor(cx), tt = cx - ci, t3 = tt * tt * tt;
+      colW[i * 4] = -0.5 * t3 + tt * tt - 0.5 * tt;
+      colW[i * 4 + 1] = 1.5 * t3 - 2.5 * tt * tt + 1;
+      colW[i * 4 + 2] = -1.5 * t3 + 2 * tt * tt + 0.5 * tt;
+      colW[i * 4 + 3] = 0.5 * t3 - 0.5 * tt * tt;
+      for (k = 0; k < 4; k++) colI[i * 4 + k] = Math.max(0, Math.min(S.W - 1, ci - 1 + k));
+    }
+    for (i = 0; i < RH; i++) {
+      var cy = (i + 0.5) / ss - 0.5, cj = Math.floor(cy), tu = cy - cj, u3 = tu * tu * tu;
+      rowW[i * 4] = -0.5 * u3 + tu * tu - 0.5 * tu;
+      rowW[i * 4 + 1] = 1.5 * u3 - 2.5 * tu * tu + 1;
+      rowW[i * 4 + 2] = -1.5 * u3 + 2 * tu * tu + 0.5 * tu;
+      rowW[i * 4 + 3] = 0.5 * u3 - 0.5 * tu * tu;
+      for (k = 0; k < 4; k++) rowI[i * 4 + k] = Math.max(0, Math.min(S.H - 1, cj - 1 + k));
+    }
+    lastKey = '';
+  }
+  /* 沙粒噪声的采样坐标：锚定世界坐标（平移不游动），频率跟随缩放（颗粒约 1.6 屏幕像素） */
+  function prepGrain() {
+    var k1 = Math.min(cam.scale * dpr / 1.7, SS * 0.9);
+    if (k1 < 0.5) k1 = 0.5;
+    var i;
+    for (i = 0; i < RW; i++) {
+      var wx = (i + 0.5) / SS;
+      gX1[i] = Math.floor(wx * k1);
+      gX2[i] = Math.floor(wx * k1 / 5);
+      gX3[i] = Math.floor(wx * k1 / 12);
+    }
+    for (i = 0; i < RH; i++) {
+      var wy = (i + 0.5) / SS;
+      gY1[i] = Math.floor(wy * k1);
+      gY2[i] = Math.floor(wy * k1 / 5);
+      gY3[i] = Math.floor(wy * k1 / 12);
+    }
+  }
+  /* 可分离双三次（Catmull-Rom）：先横后纵，四个场一起做；只算可见窗口 */
+  function upsample(x0, x1, y0, y1) {
+    var W = S.W, h = s.h, m = s.m, p = s.p, w = s.w;
+    var x, y, i4, a, b, c, d, w0, w1, w2, w3, ro, to;
+    var rA = Math.max(0, rowI[y0 * 4]), rB = Math.min(S.H - 1, rowI[(y1 - 1) * 4 + 3]);
+    for (y = rA; y <= rB; y++) {
+      ro = y * W; to = y * RW;
+      for (x = x0; x < x1; x++) {
+        i4 = x * 4;
+        a = colI[i4]; b = colI[i4 + 1]; c = colI[i4 + 2]; d = colI[i4 + 3];
+        w0 = colW[i4]; w1 = colW[i4 + 1]; w2 = colW[i4 + 2]; w3 = colW[i4 + 3];
+        tH[to + x] = h[ro + a] * w0 + h[ro + b] * w1 + h[ro + c] * w2 + h[ro + d] * w3;
+        tM[to + x] = m[ro + a] * w0 + m[ro + b] * w1 + m[ro + c] * w2 + m[ro + d] * w3;
+        tP[to + x] = p[ro + a] * w0 + p[ro + b] * w1 + p[ro + c] * w2 + p[ro + d] * w3;
+        tW[to + x] = w[ro + a] * w0 + w[ro + b] * w1 + w[ro + c] * w2 + w[ro + d] * w3;
+      }
+    }
+    var r0, r1, r2, r3, v0, v1, v2, v3, o;
+    for (y = y0; y < y1; y++) {
+      i4 = y * 4;
+      r0 = rowI[i4] * RW; r1 = rowI[i4 + 1] * RW; r2 = rowI[i4 + 2] * RW; r3 = rowI[i4 + 3] * RW;
+      v0 = rowW[i4]; v1 = rowW[i4 + 1]; v2 = rowW[i4 + 2]; v3 = rowW[i4 + 3];
+      o = y * RW;
+      for (x = x0; x < x1; x++) {
+        hB[o + x] = tH[r0 + x] * v0 + tH[r1 + x] * v1 + tH[r2 + x] * v2 + tH[r3 + x] * v3;
+        mB[o + x] = tM[r0 + x] * v0 + tM[r1 + x] * v1 + tM[r2 + x] * v2 + tM[r3 + x] * v3;
+        pB[o + x] = tP[r0 + x] * v0 + tP[r1 + x] * v1 + tP[r2 + x] * v2 + tP[r3 + x] * v3;
+        wB[o + x] = tW[r0 + x] * v0 + tW[r1 + x] * v1 + tW[r2 + x] * v2 + tW[r3 + x] * v3;
+      }
+    }
+  }
+  /* 逐像素着色：法线光照 + 环境遮蔽 + 投影 + 沙粒 + 水体；只算可见窗口 */
+  function shade(x0, x1, y0, y1, time) {
+    var d = img.data, W = RW, i, x, y, o;
+    var Lx = -0.52, Ly = -0.62, Lz = 0.59, ZS = 1.7, SSf = SS;
+    var tA = Math.floor(time * 6), tB = Math.floor(time * 4);
+    var SL = Math.sqrt(Lx * Lx + Ly * Ly), ux = Lx / SL, uy = Ly / SL, tanE = Lz / SL;
+    var s1 = 2 * SSf / 3, s2 = 5 * SSf / 3, s3 = 9 * SSf / 3;   // 朝光源方向的三级采样（缓冲像素）
+    for (y = y0; y < y1; y++) {
+      var ym = (y > 0 ? y - 1 : y) * W, yp = (y < RH - 1 ? y + 1 : y) * W, yc = y * W;
+      var gy1 = gY1[y], gy2 = gY2[y] & 255, gy3 = gY3[y] & 255;
+      for (x = x0; x < x1; x++) {
+        i = yc + x;
+        var xm = x > 0 ? i - 1 : i, xp = x < W - 1 ? i + 1 : i;
+        var hc = hB[i];
+        var gx = (hB[xp] - hB[xm]) * 0.5 * SSf * ZS;
+        var gy = (hB[yp + x] - hB[ym + x]) * 0.5 * SSf * ZS;
+        /* 沙面微起伏：只扰动着色法线，不动物理场 —— 让平沙看起来是沙而不是塑料 */
+        var n2 = SMOOTH[(gy2 << 8) | (gX2[x] & 255)] * 0.0039216;
+        var n2b = SMOOTH[((gy2 + 97) & 255) << 8 | ((gX2[x] + 53) & 255)] * 0.0039216;
+        gx += (n2 - 0.5) * 0.55; gy += (n2b - 0.5) * 0.55;
+        var inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+        var lam = (-gx * Lx - gy * Ly + Lz) * inv;
+        if (lam < 0) lam = 0;
+        var sh = 0.68 + 0.50 * lam;
+        /* 环境遮蔽：凹处压暗、凸脊提亮，让形体读得出来 */
+        var lap = (hB[xp] + hB[xm] + hB[yp + x] + hB[ym + x] - 4 * hc) * SSf * SSf;
+        var ao = lap > 0 ? -Math.min(0.14, lap * 0.28) : Math.min(0.08, -lap * 0.16);
+        /* 投影：朝光源方向取三级高度，被挡住就压暗 */
+        var occ = 0, sx, sy, si, hh;
+        sx = x + ux * s1; sy = y + uy * s1;
+        if (sx >= 0 && sy >= 0 && sx < W && sy < RH) { si = (sy | 0) * W + (sx | 0); hh = hB[si] - hc - tanE * (s1 / SSf); if (hh > occ) occ = hh; }
+        sx = x + ux * s2; sy = y + uy * s2;
+        if (sx >= 0 && sy >= 0 && sx < W && sy < RH) { si = (sy | 0) * W + (sx | 0); hh = hB[si] - hc - tanE * (s2 / SSf); if (hh > occ) occ = hh; }
+        sx = x + ux * s3; sy = y + uy * s3;
+        if (sx >= 0 && sy >= 0 && sx < W && sy < RH) { si = (sy | 0) * W + (sx | 0); hh = hB[si] - hc - tanE * (s3 / SSf); if (hh > occ) occ = hh; }
+        if (occ > 0) { var so = occ * 1.4; if (so > 1) so = 1; sh *= 1 - 0.22 * so; }
+        sh *= 1 + ao;
+
+        var mm = mB[i]; if (mm < 0) mm = 0; else if (mm > 1) mm = 1;
+        var pp = pB[i]; if (pp < 0) pp = 0; else if (pp > 1) pp = 1;
+        var r = 238 - 70 * mm, g = 218 - 80 * mm, b = 176 - 84 * mm;
+        var k = sh * (1 - 0.10 * pp);
+        var n1 = h2(gX1[x], gy1);
+        var amp = 26 * (1 - 0.55 * pp) * (1 - 0.35 * mm);
+        var gr = (n1 - 0.5) * amp + (n2 - 0.5) * 12;
+        if (mm < 0.35 && h2(gX1[x] + 7919, gy1 + 104729) > 0.988) gr += 18 * (1 - mm / 0.35);
+        r = r * k + gr; g = g * k + gr * 0.94; b = b * k + gr * 0.82;
+        var ww = wB[i];
+        if (ww > 0.004) {
+          var t = ww > 1.6 ? 1 : ww / 1.6;
+          var wr = 122 - 100 * t, wg = 214 - 122 * t, wb = 216 - 60 * t;
+          var a = 0.26 + ww * 0.85; if (a > 0.93) a = 0.93;
+          var e = (ww - 0.004) * 20; if (e > 1) e = 1;
+          a *= e;
+          var rp = SMOOTH[((gy3 + tB) & 255) << 8 | ((gX3[x] + tA) & 255)] * 0.0039216;
+          var sp = rp - 0.58; if (sp < 0) sp = 0; sp = sp * sp * 260;
+          if (ww < 0.10) {
+            var fo = 1 - ww * 10; fo = fo * fo * (0.4 + 0.6 * n2);
+            wr += (255 - wr) * fo * 0.85; wg += (255 - wg) * fo * 0.85; wb += (250 - wb) * fo * 0.85;
+            a += fo * 0.22; if (a > 0.95) a = 0.95;
+          }
+          wr += sp; wg += sp; wb += sp;
+          r += (wr - r) * a; g += (wg - g) * a; b += (wb - b) * a;
+        }
+        o = i * 4;
+        d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = 255;
+      }
+    }
+  }
+
+  var cam = { x: 6, y: 14, scale: 11 };
+  var tool = 'shovel', brush = 2.2;
+  var mouse = { x: 0, y: 0, wx: 0, wy: 0, down: false, inside: false, pan: false, px: 0, py: 0 };
+  var running = false, speed = 1, started = false;
+  var rafCount = 0, hudTick = 0, acc = 0, last = 0, frame = 0;
+  var errs = [];
+  var keys = {};
+  var dpr = 1, viewW = 0, viewH = 0;
+
+  window.addEventListener('error', function (e) { errs.push(String(e.message)); showErr(); });
+  function showErr() {
+    var el = document.getElementById('err');
+    if (!errs.length) { el.classList.add('hide'); return; }
+    el.classList.remove('hide');
+    el.textContent = '运行错误：' + errs.join(' | ');
+  }
+  function $(id) { return document.getElementById(id); }
+
+  /* ---------- 工具栏 ---------- */
+  var TOOLS = [
+    ['shovel', '铲子', '挖沙入桶', '1'],
+    ['pour', '倒沙', '桶里的沙落地', '2'],
+    ['pat', '拍实', '不改沙量·加夯实', '3'],
+    ['water', '洒水', '不改沙量·增湿', '4'],
+    ['scoop', '舀水', '只移走水·不动沙', '5'],
+    ['tower', '圆塔模具', '耗 18 沙', '6'],
+    ['keep', '方堡模具', '耗 30 沙', '7'],
+    ['decor', '贝壳装饰', '不改沙量', '8'],
+    ['pick', '拾回装饰', '把埋住的拿回来', '9']
+  ];
+  (function buildTools() {
+    var box = $('tools');
+    for (var i = 0; i < TOOLS.length; i++) {
+      (function (t) {
+        var b = document.createElement('button');
+        b.className = 'tool';
+        b.setAttribute('data-tool', t[0]);
+        b.innerHTML = '<span class="k">' + t[3] + '</span>' + t[1] + '<small>' + t[2] + '</small>';
+        b.onclick = function () { setTool(t[0]); };
+        box.appendChild(b);
+      })(TOOLS[i]);
+    }
+  })();
+  function setTool(t) {
+    tool = t;
+    var bs = document.querySelectorAll('.tool');
+    for (var i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tool') === t);
+  }
+
+  /* ---------- 尺寸与相机 ---------- */
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    viewW = window.innerWidth; viewH = window.innerHeight;
+    cv.width = Math.round(viewW * dpr); cv.height = Math.round(viewH * dpr);
+    forceRedraw = true;
+    clampCam();
+  }
+  function clampCam() {
+    var maxScale = 46, minScale = Math.max(viewW / (S.W * 1.05), 4);
+    if (cam.scale < minScale) cam.scale = minScale;
+    if (cam.scale > maxScale) cam.scale = maxScale;
+    var mw = S.W * cam.scale, mh = S.H * cam.scale;
+    if (mw <= viewW) cam.x = (S.W - viewW / cam.scale) / 2;
+    else cam.x = Math.max(0, Math.min(S.W - viewW / cam.scale, cam.x));
+    if (mh <= viewH) cam.y = (S.H - viewH / cam.scale) / 2;
+    else cam.y = Math.max(0, Math.min(S.H - viewH / cam.scale, cam.y));
+  }
+  window.addEventListener('resize', resize);
+
+  /* ---------- 输入 ---------- */
+  function toWorld(px, py) { return { x: cam.x + px / cam.scale, y: cam.y + py / cam.scale }; }
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  cv.addEventListener('pointerdown', function (e) {
+    cv.setPointerCapture(e.pointerId);
+    if (e.button === 2 || e.button === 1 || keys.space) {
+      mouse.pan = true; mouse.px = e.clientX; mouse.py = e.clientY;
+    } else if (e.button === 0) { mouse.down = true; }
+    mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true;
+    var w = toWorld(mouse.x, mouse.y); mouse.wx = w.x; mouse.wy = w.y;
+  });
+  cv.addEventListener('pointermove', function (e) {
+    if (mouse.pan) {
+      cam.x -= (e.clientX - mouse.px) / cam.scale;
+      cam.y -= (e.clientY - mouse.py) / cam.scale;
+      mouse.px = e.clientX; mouse.py = e.clientY; clampCam();
+    }
+    mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true;
+    var w = toWorld(mouse.x, mouse.y); mouse.wx = w.x; mouse.wy = w.y;
+  });
+  function endPtr() { mouse.down = false; mouse.pan = false; }
+  cv.addEventListener('pointerup', endPtr);
+  cv.addEventListener('pointercancel', endPtr);
+  cv.addEventListener('pointerleave', function () { mouse.inside = false; });
+  cv.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    var before = toWorld(e.clientX, e.clientY);
+    cam.scale *= (e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    clampCam();
+    var after = toWorld(e.clientX, e.clientY);
+    cam.x += before.x - after.x; cam.y += before.y - after.y; clampCam();
+  }, { passive: false });
+
+  window.addEventListener('keydown', function (e) {
+    var k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k === 'p') togglePause();
+    else if (k === 'f') toggleFast();
+    else if (k === 'g') toggleGrid();
+    else if (k === 'q') cycleQuality();
+    else if (k === '[') setBrush(brush - 0.5);
+    else if (k === ']') setBrush(brush + 0.5);
+    else if (k >= '1' && k <= '9') { var t = TOOLS[+k - 1]; if (t) setTool(t[0]); }
+    else if (k === ' ') { e.preventDefault(); }
+  });
+  window.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
+
+  function setBrush(v) {
+    brush = Math.max(1, Math.min(6, Math.round(v * 2) / 2));
+    $('b-brush').textContent = '笔刷 ' + brush.toFixed(1) + ' ([ ])';
+  }
+  function toggleGrid() {
+    showGrid = !showGrid;
+    $('b-grid').textContent = '网格 ' + (showGrid ? '开' : '关') + ' (G)';
+  }
+  function cycleQuality() {
+    QMODE = QMODE === 'auto' ? 'fine' : QMODE === 'fine' ? 'fast' : 'auto';
+    var label = QMODE === 'auto' ? '自动' : QMODE === 'fine' ? '精细' : '流畅';
+    $('b-q').textContent = '画质 ' + label + ' (Q)';
+    drawAvg = 0; forceRedraw = true;
+  }
+  function togglePause() {
+    running = !running;
+    $('b-pause').textContent = running ? '暂停 (P)' : '继续 (P)';
+  }
+  function toggleFast() {
+    speed = speed === 1 ? 3 : 1;
+    $('b-fast').textContent = '速度 ×' + speed + ' (F)';
+  }
+  $('b-pause').onclick = togglePause;
+  $('b-fast').onclick = toggleFast;
+  $('b-grid').onclick = toggleGrid;
+  $('b-q').onclick = cycleQuality;
+  $('b-flood').onclick = function () { S.forceFlood(s); };
+  $('b-brush').onclick = function () { setBrush(brush >= 6 ? 1 : brush + 0.5); };
+  $('b-reset').onclick = function () {
+    s = S.create(S.seed + 1);
+    window.__GAME.s = s;
+    $('settle').classList.add('hide');
+    running = true; $('b-pause').textContent = '暂停 (P)';
+    forceRedraw = true;
+    clampCam();
+  };
+  $('b-start').onclick = start;
+  $('b-next').onclick = function () { S.nextTideStep(s); $('settle').classList.add('hide'); };
+
+  function start() {
+    started = true; running = true;
+    $('ov').classList.add('hide');
+    $('b-pause').textContent = '暂停 (P)';
+  }
+
+  /* ---------- 主循环 ---------- */
+  function stepOnce() { S.step(s); }
+  function applyHeldTool() {
+    if (!mouse.down || !mouse.inside || mouse.pan) return;
+    var amt = tool === 'shovel' ? 0.10 : tool === 'pour' ? 0.12 : tool === 'scoop' ? 0.10 : 0.06;
+    if (tool === 'tower' || tool === 'keep' || tool === 'decor' || tool === 'pick') amt = 1;
+    S.applyTool(s, tool, mouse.wx, mouse.wy, brush, amt * speed);
+  }
+  function update(n) {
+    for (var i = 0; i < n; i++) { applyHeldTool(); stepOnce(); }
+  }
+  function loop(ts) {
+    rafCount++;
+    var dt = last ? Math.min(0.1, (ts - last) / 1000) : 0;
+    last = ts;
+    if (running) {
+      acc += dt * speed;
+      var n = 0;
+      while (acc >= S.TICK && n < 12) { update(1); acc -= S.TICK; n++; }
+      if (n === 12) acc = 0;
+    }
+    panByKeys(dt);
+    draw();
+    hudTick++;
+    if (hudTick % 6 === 0) hud();
+    requestAnimationFrame(loop);
+  }
+  function panByKeys(dt) {
+    var v = 14 / cam.scale * (dt * 60), moved = false;
+    if (keys.a || keys.arrowleft) { cam.x -= v; moved = true; }
+    if (keys.d || keys.arrowright) { cam.x += v; moved = true; }
+    if (keys.w || keys.arrowup) { cam.y -= v; moved = true; }
+    if (keys.s || keys.arrowdown) { cam.y += v; moved = true; }
+    if (moved) clampCam();
+  }
+
+  /* ---------- 渲染 ---------- */
+  function draw() {
+    var t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
+    frameNo++;
+    /* 画质：auto 按缩放与实测帧耗时自适应；fine 固定 8×；fast 固定 2× */
+    var cap = QMODE === 'fine' ? 8 : QMODE === 'fast' ? 2 : 8;
+    var want = QMODE === 'fast' ? 2 : QMODE === 'fine' ? 8 : SS;
+    var ideal = Math.max(2, Math.min(cap, Math.ceil(cam.scale * dpr / 2.2)));
+    if (!img) want = ideal;
+    else if (QMODE === 'auto') {
+      if (drawAvg > 12 && SS > 2) want = SS - 1;
+      else if (drawAvg < 6 && SS < ideal) want = SS + 1;
+      else if (SS > ideal + 1) want = SS - 1;
+    }
+    if (want !== SS || !img) alloc(want);
+
+    /* 可见窗口（缓冲像素）：放大时只算这一块，超采样可以开得更高 */
+    var vx0 = Math.max(0, Math.floor(cam.x * SS) - 2), vx1 = Math.min(RW, Math.ceil((cam.x + viewW / cam.scale) * SS) + 2);
+    var vy0 = Math.max(0, Math.floor(cam.y * SS) - 2), vy1 = Math.min(RH, Math.ceil((cam.y + viewH / cam.scale) * SS) + 2);
+    if (vx1 <= vx0) { vx0 = 0; vx1 = RW; }
+    if (vy1 <= vy0) { vy0 = 0; vy1 = RH; }
+
+    var key = s.stepCount + '|' + s.tide + '|' + s.bucket.sand.toFixed(3) + '|' +
+              cam.x.toFixed(3) + '|' + cam.y.toFixed(3) + '|' + cam.scale.toFixed(3) + '|' +
+              SS + '|' + vx0 + ',' + vx1 + ',' + vy0 + ',' + vy1 + '|' +
+              (running ? Math.floor(s.time * 30) : 0);
+    if (forceRedraw || key !== lastKey) {
+      lastKey = key; forceRedraw = false;
+      prepGrain();
+      upsample(vx0, vx1, vy0, vy1);
+      shade(vx0, vx1, vy0, vy1, s.time);
+      octx.putImageData(img, 0, 0, vx0, vy0, vx1 - vx0, vy1 - vy0);
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#0d1820';
+    ctx.fillRect(0, 0, viewW, viewH);
+    ctx.drawImage(off, vx0, vy0, vx1 - vx0, vy1 - vy0,
+                  (vx0 / SS - cam.x) * cam.scale, (vy0 / SS - cam.y) * cam.scale,
+                  (vx1 - vx0) / SS * cam.scale, (vy1 - vy0) / SS * cam.scale);
+
+    /* 屏幕分辨率级的沙粒：锚定世界坐标，平移不游动，任何缩放下都保持锐利 */
+    if (grainPat && grainPat.setTransform && typeof DOMMatrix !== 'undefined') {
+      var sp = cam.scale / (cam.scale * dpr / 1.9);
+      grainPat.setTransform(new DOMMatrix([sp, 0, 0, sp, -cam.x * cam.scale, -cam.y * cam.scale]));
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = grainPat;
+      ctx.fillRect((vx0 / SS - cam.x) * cam.scale, (vy0 / SS - cam.y) * cam.scale,
+                   (vx1 - vx0) / SS * cam.scale, (vy1 - vy0) / SS * cam.scale);
+      ctx.restore();
+    }
+
+    if (showGrid && cam.scale >= 14) {
+      ctx.strokeStyle = 'rgba(0,0,0,.07)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var gx = 0; gx <= S.W; gx++) { var px = Math.round((gx - cam.x) * cam.scale) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, viewH); }
+      for (var gy = 0; gy <= S.H; gy++) { var py = Math.round((gy - cam.y) * cam.scale) + 0.5; ctx.moveTo(0, py); ctx.lineTo(viewW, py); }
+      ctx.stroke();
+    }
+    var t = S.curTide(s);
+    drawContour(t.high, 'rgba(242,198,107,.95)', 2);
+    var nt = S.nextTideCfg(s);
+    if (nt) drawContour(nt.high, 'rgba(242,198,107,.42)', 1.2);
+
+    for (var n = 0; n < s.decors.length; n++) {
+      var dc = s.decors[n];
+      var dx = (dc.x + 0.5 - cam.x) * cam.scale, dy = (dc.y + 0.5 - cam.y) * cam.scale;
+      ctx.fillStyle = dc.kind === 0 ? '#fff6e8' : dc.kind === 1 ? '#e9806e' : '#6fa8dc';
+      ctx.beginPath(); ctx.arc(dx, dy, Math.max(2.5, cam.scale * 0.32), 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+
+    if (mouse.inside && !mouse.pan) {
+      ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc((mouse.wx - cam.x) * cam.scale, (mouse.wy - cam.y) * cam.scale, brush * cam.scale, 0, 6.2832);
+      ctx.stroke();
+    }
+    if (t0) {
+      drawMs = performance.now() - t0;
+      drawAvg = drawAvg * 0.9 + drawMs * 0.1;
+    }
+  }
+  /* 等值线：Marching Squares 跑在插值后的超采样高度场上，线是平滑的而不是逐格折线 */
+  function drawContour(level, color, lw) {
+    if (!hB) return;
+    var W = RW, HH = RH, buf = hB, sc = cam.scale, ox = cam.x, oy = cam.y, inv = 1 / SS;
+    var x0 = Math.max(0, Math.floor(ox * SS) - 2), x1 = Math.min(W - 1, Math.ceil((ox + viewW / sc) * SS) + 2);
+    var y0 = Math.max(0, Math.floor(oy * SS) - 2), y1 = Math.min(HH - 1, Math.ceil((oy + viewH / sc) * SS) + 2);
+    if (x1 <= x0 || y1 <= y0) return;
+    ctx.save();
+    ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (var y = y0; y < y1; y++) {
+      var r0 = y * W, r1 = r0 + W;
+      var sy = (y + 0.5) * inv - oy, sy1 = sy + inv;
+      for (var x = x0; x < x1; x++) {
+        var a = buf[r0 + x] - level, b = buf[r0 + x + 1] - level;
+        var c = buf[r1 + x + 1] - level, d = buf[r1 + x] - level;
+        var code = (a > 0 ? 1 : 0) | (b > 0 ? 2 : 0) | (c > 0 ? 4 : 0) | (d > 0 ? 8 : 0);
+        if (code === 0 || code === 15) continue;
+        var sx = (x + 0.5) * inv - ox, sx1 = sx + inv;
+        var tx = sx + a / (a - b) * inv, ty = sy;
+        var rx = sx1, ry = sy + b / (b - c) * inv;
+        var bx = sx + d / (d - c) * inv, by = sy1;
+        var lx = sx, ly = sy + a / (a - d) * inv;
+        switch (code) {
+          case 1: case 14: ctx.moveTo(lx * sc, ly * sc); ctx.lineTo(tx * sc, ty * sc); break;
+          case 2: case 13: ctx.moveTo(tx * sc, ty * sc); ctx.lineTo(rx * sc, ry * sc); break;
+          case 3: case 12: ctx.moveTo(lx * sc, ly * sc); ctx.lineTo(rx * sc, ry * sc); break;
+          case 4: case 11: ctx.moveTo(rx * sc, ry * sc); ctx.lineTo(bx * sc, by * sc); break;
+          case 5: ctx.moveTo(lx * sc, ly * sc); ctx.lineTo(tx * sc, ty * sc);
+                  ctx.moveTo(rx * sc, ry * sc); ctx.lineTo(bx * sc, by * sc); break;
+          case 6: case 9: ctx.moveTo(tx * sc, ty * sc); ctx.lineTo(bx * sc, by * sc); break;
+          case 7: case 8: ctx.moveTo(lx * sc, ly * sc); ctx.lineTo(bx * sc, by * sc); break;
+          case 10: ctx.moveTo(tx * sc, ty * sc); ctx.lineTo(rx * sc, ry * sc);
+                   ctx.moveTo(bx * sc, by * sc); ctx.lineTo(lx * sc, ly * sc); break;
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* ---------- HUD ---------- */
+  function fmt(v, n) { return (Math.round(v * Math.pow(10, n)) / Math.pow(10, n)).toFixed(n); }
+  function hud() {
+    var t = S.curTide(s), nt = S.nextTideCfg(s), a = S.audit(s);
+    $('t-name').textContent = t.name + ' / ' + S.TIDES.length;
+    var ph = s.phase === 'build' ? '退潮建造' : s.phase === 'flood' ? '涨潮冲击' : s.phase === 'settle' ? '结算' : '已结束';
+    $('t-phase').textContent = ph;
+    var left = s.phase === 'build' ? t.build - s.pt : s.phase === 'flood' ? t.flood - s.pt : 0;
+    $('t-left').textContent = (s.phase === 'build' || s.phase === 'flood') ? fmt(Math.max(0, left), 1) + ' 秒' : '—';
+    $('t-energy').textContent = '×' + t.energy.toFixed(2);
+    $('t-next').textContent = nt ? '下一潮高潮线：' + nt.high.toFixed(2) + '（更高更猛）' : '这是最后一潮';
+
+    var lo = -0.8, hi = 2.4, span = hi - lo;
+    $('g-zero').style.bottom = ((0 - lo) / span * 132) + 'px';
+    $('g-fill').style.height = Math.max(0, Math.min(132, (s.sea - lo) / span * 132)) + 'px';
+    $('g-hi').style.bottom = ((t.high - lo) / span * 132) + 'px';
+    $('g-hi-t').textContent = '本潮高潮线 ' + t.high.toFixed(2);
+
+    $('l-bucket').textContent = fmt(s.bucket.sand, 1) + ' / ' + s.bucket.cap;
+    $('l-wet').textContent = (s.bucket.wet * 100).toFixed(0) + '%';
+    $('l-sand').textContent = fmt(a.sand, 1);
+    $('l-sea').textContent = fmt(a.seaSand, 1);
+    var se = $('l-serr');
+    se.textContent = fmt(a.sandErr, 6);
+    se.className = Math.abs(a.sandErr) < 1e-3 ? 'ok' : 'bad';
+    $('l-water').textContent = fmt(a.water, 1);
+    $('l-wout').textContent = fmt(a.waterOut, 2) + ' / ' + fmt(a.evap, 2);
+    var we = $('l-werr');
+    we.textContent = fmt(a.waterErr, 6);
+    we.className = Math.abs(a.waterErr) < 1e-3 ? 'ok' : 'bad';
+    $('l-est').textContent = fmt(S.retained(s, t.high), 1);
+    $('l-score').textContent = fmt(s.score, 1);
+
+    var st = document.querySelectorAll('#loop .st');
+    var cur = s.phase === 'build' ? 'build' : s.phase === 'flood' ? 'flood' : s.phase === 'settle' ? 'settle' : 'next';
+    for (var i = 0; i < st.length; i++) st[i].classList.toggle('on', st[i].getAttribute('data-k') === cur);
+
+    $('hint').textContent = hint(t);
+    if (s.phase === 'settle' && $('settle').classList.contains('hide')) showSettle(t, nt);
+    if (s.phase !== 'settle' && s.phase !== 'done') $('settle').classList.add('hide');
+    if (s.phase === 'done' && $('settle').classList.contains('hide')) showDone();
+
+    var rd = $('read');
+    if (mouse.inside && !mouse.pan) {
+      var pr = S.probe(s, mouse.wx, mouse.wy);
+      if (pr) {
+        rd.style.display = 'block';
+        var rx = mouse.x + 16, ry = mouse.y + 16;
+        if (rx + 190 > viewW) rx = mouse.x - 190;
+        if (ry + 120 > viewH) ry = mouse.y - 120;
+        rd.style.left = Math.max(4, rx) + 'px'; rd.style.top = Math.max(4, ry) + 'px';
+        rd.innerHTML = '<div class="row"><span>高度</span><span>' + pr.h.toFixed(2) + '</span></div>' +
+          '<div class="row"><span>湿度</span><span>' + (pr.m * 100).toFixed(0) + '%</span></div>' +
+          '<div class="row"><span>夯实</span><span>' + (pr.p * 100).toFixed(0) + '%</span></div>' +
+          '<div class="row"><span>水深</span><span>' + pr.w.toFixed(2) + '</span></div>' +
+          '<div class="row"><span>陡度 / 允许</span><span>' + pr.gap.toFixed(2) + ' / ' + pr.lim.toFixed(2) + '</span></div>' +
+          '<div class="row"><span>可挖余量</span><span>' + pr.dig.toFixed(2) + '</span></div>' +
+          '<div style="margin-top:4px;color:var(--acc)">' + pr.verdict + '</div>';
+      } else rd.style.display = 'none';
+    } else rd.style.display = 'none';
+  }
+  function hint(t) {
+    if (!started) return '点击"开始"进入第一潮';
+    if (s.phase === 'flood') return '潮水正在上涨：看哪一段先被掏空 —— 记住位置，下一潮补强';
+    if (s.phase === 'settle') return '结算：只有高于高潮线且夯实的沙才计分';
+    if (s.phase === 'done') return '六潮结束，总分已定';
+    if (s.bucket.sand < 10) return '桶快空了：用铲子挖沙入桶 —— 挖在你想做护城河的地方，弃土正好筑城';
+    if (S.retained(s, t.high) < 5) return '把沙倒在虚线（高潮线）以上，再切到"拍实"夯实它';
+    if (s.bucket.sand > s.bucket.cap * 0.85) return '桶快满了：先把沙倒出去，否则挖不动';
+    return '继续加高并拍实；也可以挖护城河把浪引开';
+  }
+  function showSettle(t, nt) {
+    $('s-title').textContent = t.name + ' 结算';
+    $('s-ret').textContent = fmt(s.lastRetained, 1);
+    $('s-total').textContent = fmt(s.score, 1);
+    $('s-line').textContent = t.high.toFixed(2);
+    $('s-next').textContent = nt ? nt.high.toFixed(2) : '无（最后一潮）';
+    $('s-tip').textContent = nt
+      ? '下一潮高潮线更高：现在把沙继续加高到新虚线以上，并拍实。'
+      : '六潮已过。点"下一潮"查看总结。';
+    $('b-next').textContent = nt ? '下一潮' : '查看总结';
+    $('settle').classList.remove('hide');
+  }
+  function showDone() {
+    $('s-title').textContent = '六潮结束';
+    $('s-ret').textContent = fmt(s.score, 1);
+    $('s-total').textContent = fmt(s.score, 1);
+    $('s-line').textContent = '—';
+    $('s-next').textContent = '—';
+    var best = 0;
+    for (var i = 0; i < s.history.length; i++) if (s.history[i].retained > best) best = s.history[i].retained;
+    $('s-tip').textContent = '单潮最高留存 ' + fmt(best, 1) + '。可以点"重开一局"换块海滩再试。';
+    $('b-next').textContent = '继续';
+    $('settle').classList.remove('hide');
+  }
+
+  /* ---------- 供无头自检使用的手动驱动入口 ---------- */
+  window.__GAME = {
+    get s() { return s; }, set s(v) { s = v; forceRedraw = true; },
+    Sim: S, cam: cam, errs: errs,
+    get raf() { return rafCount; },
+    get tool() { return tool; },
+    get ss() { return SS; },
+    get drawMs() { return drawMs; },
+    get qmode() { return QMODE; },
+    setQ: function (m) { QMODE = m; forceRedraw = true; },
+    bench: function (n) {
+      var t = performance.now();
+      for (var i = 0; i < (n || 5); i++) { forceRedraw = true; draw(); }
+      return (performance.now() - t) / (n || 5);
+    },
+    update: function (n) { update(n || 1); },
+    draw: draw, hud: hud, start: start, setTool: setTool,
+    audit: function () { return S.audit(s); },
+    retained: function () { return S.retained(s, S.curTide(s).high); },
+    place: function (tool_, x, y, r, amt) { forceRedraw = true; return S.applyTool(s, tool_, x, y, r, amt); },
+    mouse: mouse, setMouse: function (x, y, on) { mouse.wx = x; mouse.wy = y; mouse.inside = on; }
+  };
+
+  resize();
+  setTool('shovel');
+  setBrush(2.2);
+  draw();
+  hud();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
